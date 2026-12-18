@@ -100,6 +100,11 @@ export default function Home() {
   const peerRef = useRef<any>(null);
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const connRef = useRef<any>(null);
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const mqttRef = useRef<any>(null);
+  const pcRef = useRef<RTCPeerConnection | null>(null);
+  const roomRef = useRef<string | null>(null);
+  const clientIdRef = useRef(Math.random().toString(36).slice(2, 10));
   const idRef = useRef(0);
 
   useEffect(() => {
@@ -133,6 +138,15 @@ export default function Home() {
     setSignNonce((n) => n + 1);
   }, []);
 
+  const sendWire = useCallback((msg: WireMsg) => {
+    if (mqttRef.current && roomRef.current) {
+      mqttRef.current.publish(
+        `signbridge/${roomRef.current}/msg`,
+        JSON.stringify({ from: clientIdRef.current, ...msg })
+      );
+    }
+  }, []);
+
   /** Text (typed or spoken) -> avatar signing + caption + send to peer. */
   const sendText = useCallback(
     async (raw: string) => {
@@ -141,9 +155,9 @@ export default function Home() {
       const result = await textToSign(text, lang);
       addMsg("me", text, result.gloss);
       showSigning(result.phraseId, result.gloss, text);
-      connRef.current?.send({ type: "chat", text, gloss: result.gloss, phraseId: result.phraseId } satisfies WireMsg);
+      sendWire({ type: "chat", text, gloss: result.gloss, phraseId: result.phraseId });
     },
-    [lang, addMsg, showSigning]
+    [lang, addMsg, showSigning, sendWire]
   );
 
   /** Sign phrase button -> text + voice + send to peer. */
@@ -154,9 +168,9 @@ export default function Home() {
       addMsg("me", text, gloss);
       showSigning(phrase.id, gloss, text);
       speak(text);
-      connRef.current?.send({ type: "sign", phraseId: phrase.id } satisfies WireMsg);
+      sendWire({ type: "sign", phraseId: phrase.id });
     },
-    [lang, addMsg, showSigning, speak]
+    [lang, addMsg, showSigning, speak, sendWire]
   );
 
   const handleWire = useCallback(
@@ -199,85 +213,93 @@ export default function Home() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  const setupPeer = useCallback(
-    async (code: string, joinTarget: string | null) => {
+  const setupRoom = useCallback(
+    async (code: string, isHost: boolean) => {
       setError("");
       const stream = await getStream();
+      roomRef.current = code;
+      setMyCode(code);
+      setStatus(isHost ? t.waiting : t.peerJoined);
+      if (isHost) setCaption(t.waiting);
       try {
-        const { default: Peer } = await import("peerjs");
-        const peer = new Peer(`signbridge-${code}`, {
-          debug: 1,
-          config: {
+        const mqtt = (await import("mqtt")).default;
+        const client = mqtt.connect("wss://broker.emqx.io:8084/mqtt", {
+          clientId: `signbridge-${clientIdRef.current}`,
+          clean: true,
+          connectTimeout: 10000,
+        });
+        mqttRef.current = client;
+        const base = `signbridge/${code}`;
+
+        const makePC = () => {
+          if (pcRef.current) return pcRef.current;
+          const pc = new RTCPeerConnection({
             iceServers: [
               { urls: "stun:stun.l.google.com:19302" },
               { urls: "stun:global.stun.twilio.com:3478" },
               { urls: "turn:openrelay.metered.ca:80", username: "openrelayproject", credential: "openrelayproject" },
               { urls: "turn:openrelay.metered.ca:443", username: "openrelayproject", credential: "openrelayproject" },
             ],
-          },
-        });
-        peerRef.current = peer;
-
-        peer.on("error", () => setError(t.errPeer));
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        peer.on("connection", (conn: any) => {
-          connRef.current = conn;
-          conn.on("data", (d: unknown) => handleWireRef.current(d as WireMsg));
-          conn.on("open", () => {
-            setConnected(true);
-            setCaption(t.peerJoined);
-            setStatus(t.peerJoined);
-            if (stream && conn.peer) {
-              const call = peer.call(conn.peer, stream);
-              // eslint-disable-next-line @typescript-eslint/no-explicit-any
-              call?.on("stream", (remote: any) => {
-                if (remoteVideoRef.current) {
-                  remoteVideoRef.current.srcObject = remote;
-                  remoteVideoRef.current.play().catch(() => {});
-                }
-              });
-            }
           });
-          conn.on("close", () => setConnected(false));
-        });
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        peer.on("call", (call: any) => {
-          call.answer(stream ?? undefined);
-          // eslint-disable-next-line @typescript-eslint/no-explicit-any
-          call.on("stream", (remote: any) => {
-            if (remoteVideoRef.current) {
-              remoteVideoRef.current.srcObject = remote;
+          pcRef.current = pc;
+          if (stream) stream.getTracks().forEach((tr) => pc.addTrack(tr, stream));
+          pc.ontrack = (e) => {
+            if (remoteVideoRef.current && e.streams[0]) {
+              remoteVideoRef.current.srcObject = e.streams[0];
               remoteVideoRef.current.play().catch(() => {});
             }
             setConnected(true);
-          });
-        });
-
-        peer.on("open", () => {
-          setMyCode(code);
-          if (joinTarget) {
-            const conn = peer.connect(`signbridge-${joinTarget}`, { reliable: true });
-            connRef.current = conn;
-            conn.on("data", (d: unknown) => handleWireRef.current(d as WireMsg));
-            conn.on("open", () => {
-              setConnected(true);
-              setCaption(t.peerJoined);
-            });
-            conn.on("close", () => setConnected(false));
-            if (stream) {
-              const call = peer.call(`signbridge-${joinTarget}`, stream);
-              // eslint-disable-next-line @typescript-eslint/no-explicit-any
-              call?.on("stream", (remote: any) => {
-                if (remoteVideoRef.current) {
-                  remoteVideoRef.current.srcObject = remote;
-                  remoteVideoRef.current.play().catch(() => {});
-                }
-                setConnected(true);
-              });
+          };
+          pc.onicecandidate = (e) => {
+            if (e.candidate) {
+              client.publish(`${base}/ice`, JSON.stringify({ from: clientIdRef.current, candidate: e.candidate }));
             }
-          } else {
-            setCaption(t.waiting);
-            setStatus(t.waiting);
+          };
+          pc.onconnectionstatechange = () => {
+            if (pc.connectionState === "connected") setConnected(true);
+            if (pc.connectionState === "failed") pc.restartIce();
+          };
+          return pc;
+        };
+
+        client.on("connect", () => {
+          client.subscribe(`${base}/#`);
+          client.publish(`${base}/presence`, JSON.stringify({ from: clientIdRef.current, role: isHost ? "host" : "guest" }));
+          if (!isHost) {
+            client.publish(`${base}/hello`, JSON.stringify({ from: clientIdRef.current }));
+          }
+        });
+        client.on("error", () => setError(t.errPeer));
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        client.on("message", async (topic: string, payload: any) => {
+          let data: any;
+          try { data = JSON.parse(payload.toString()); } catch { return; }
+          if (!data || data.from === clientIdRef.current) return;
+          const kind = topic.split("/").pop();
+          if (kind === "presence" || kind === "hello") {
+            setConnected(true);
+            setCaption(t.peerJoined);
+            setStatus(t.peerJoined);
+            if (isHost && kind === "hello") {
+              const pc = makePC();
+              const offer = await pc.createOffer();
+              await pc.setLocalDescription(offer);
+              client.publish(`${base}/offer`, JSON.stringify({ from: clientIdRef.current, sdp: pc.localDescription }));
+            }
+          } else if (kind === "offer" && !isHost) {
+            const pc = makePC();
+            await pc.setRemoteDescription(data.sdp);
+            const answer = await pc.createAnswer();
+            await pc.setLocalDescription(answer);
+            client.publish(`${base}/answer`, JSON.stringify({ from: clientIdRef.current, sdp: pc.localDescription }));
+          } else if (kind === "answer" && isHost) {
+            const pc = makePC();
+            if (!pc.currentRemoteDescription) await pc.setRemoteDescription(data.sdp);
+          } else if (kind === "ice") {
+            const pc = makePC();
+            try { await pc.addIceCandidate(data.candidate); } catch { /* ignore */ }
+          } else if (kind === "msg") {
+            handleWireRef.current(data as WireMsg);
           }
         });
       } catch {
@@ -287,23 +309,25 @@ export default function Home() {
     [getStream, t]
   );
 
-  const createRoom = () => setupPeer(randomCode(), null);
+  const createRoom = () => setupRoom(randomCode(), true);
   const joinRoom = () => {
     const code = joinCode.trim().toUpperCase();
     if (code.length !== 6) {
       setError(t.errCode);
       return;
     }
-    setupPeer(randomCode(), code);
+    setupRoom(code, false);
   };
 
   const endCall = () => {
-    connRef.current?.close();
-    peerRef.current?.destroy();
-    connRef.current = null;
-    peerRef.current = null;
+    mqttRef.current?.end(true);
+    pcRef.current?.close();
+    mqttRef.current = null;
+    pcRef.current = null;
+    roomRef.current = null;
     setConnected(false);
     setMyCode(null);
+    setStatus("");
     if (remoteVideoRef.current) remoteVideoRef.current.srcObject = null;
   };
 
