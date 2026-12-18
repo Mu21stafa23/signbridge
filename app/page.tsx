@@ -140,11 +140,18 @@ export default function Home() {
 
   const sendWire = useCallback((msg: WireMsg) => {
     if (roomRef.current) {
-      fetch("/api/room", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ room: roomRef.current, data: { kind: "msg", from: clientIdRef.current, ...msg } }),
-      }).catch(() => {});
+      const data = { kind: "msg", id: Math.random().toString(36).slice(2), from: clientIdRef.current, ...msg };
+      // Repeat a few times: serverless instances don't share memory,
+      // so repeats raise the chance the peer's instance receives it.
+      for (let i = 0; i < 5; i++) {
+        setTimeout(() => {
+          fetch("/api/room", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ room: roomRef.current, data }),
+          }).catch(() => {});
+        }, i * 800);
+      }
     }
   }, []);
 
@@ -223,12 +230,19 @@ export default function Home() {
       setStatus(isHost ? t.waiting : t.peerJoined);
       if (isHost) setCaption(t.waiting);
       try {
-        const publish = (kind: string, extra: Record<string, unknown> = {}) =>
-          fetch("/api/room", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ room: code, data: { kind, from: clientIdRef.current, ...extra } }),
-          }).catch(() => {});
+        const publish = (kind: string, extra: Record<string, unknown> = {}) => {
+          const data = { kind, id: Math.random().toString(36).slice(2), from: clientIdRef.current, ...extra };
+          const times = kind === "ice" || kind === "presence" ? 2 : 5;
+          for (let i = 0; i < times; i++) {
+            setTimeout(() => {
+              fetch("/api/room", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ room: code, data }),
+              }).catch(() => {});
+            }, i * 800);
+          }
+        };
 
         const makePC = () => {
           if (pcRef.current) return pcRef.current;
@@ -260,6 +274,7 @@ export default function Home() {
         };
 
         let since = Date.now() - 1000;
+        const seenIds = new Set<string>();
         let stopped = false;
         const poll = async () => {
           while (!stopped) {
@@ -270,6 +285,10 @@ export default function Home() {
                 since = Math.max(since, entry.ts);
                 const data = entry.data;
                 if (!data || data.from === clientIdRef.current) continue;
+                if (data.id) {
+                  if (seenIds.has(data.id)) continue;
+                  seenIds.add(data.id);
+                }
                 const kind = data.kind;
                 if (kind === "presence" || kind === "hello") {
                   setConnected(true);
