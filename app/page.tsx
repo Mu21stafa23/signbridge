@@ -393,61 +393,65 @@ export default function Home() {
 
   return (
     <>
-      <header className="top">
-        <div className="logo">
-          🤟 SignBridge
-          <small>{t.subtitle}</small>
+      <header className="sticky top-0 z-20 flex flex-wrap items-center justify-between gap-3 border-b border-white/10 bg-slate-950/70 px-5 py-3.5 backdrop-blur-xl">
+        <div className="flex items-center gap-3">
+          <div className="grid h-11 w-11 place-items-center rounded-2xl bg-gradient-to-br from-sky-400 to-indigo-600 text-[22px] shadow-lg shadow-sky-600/30">🤟</div>
+          <div>
+            <div className="text-xl font-extrabold tracking-tight bg-gradient-to-l from-sky-300 via-white to-indigo-300 bg-clip-text text-transparent">SignBridge</div>
+            <small className="block text-xs text-slate-400">{t.subtitle}</small>
+          </div>
         </div>
-        <button className="secondary" onClick={() => setLang(lang === "ar" ? "en" : "ar")}>
+        <button className="rounded-xl bg-white/10 px-4 py-2.5 text-sm font-semibold text-slate-100 ring-1 ring-white/15 backdrop-blur transition hover:bg-white/20 active:scale-95" onClick={() => setLang(lang === "ar" ? "en" : "ar")}>
           {lang === "ar" ? "English" : "العربية"}
         </button>
       </header>
 
-      <main className="layout">
+      <main className="mx-auto grid max-w-7xl grid-cols-1 gap-4 p-4 lg:grid-cols-[1fr_380px]">
         <section>
-          <div className="stage">
-            <span className={connected ? "badge live" : "badge"}>{connected ? t.live : t.demo}</span>
+          <div className="relative flex min-h-[480px] items-center justify-center overflow-hidden rounded-3xl bg-gradient-to-b from-slate-900 via-[#0a1628] to-black shadow-2xl shadow-black/50 ring-1 ring-white/10">
+            <span className={`absolute top-4 end-4 z-10 flex items-center gap-2 rounded-full px-3.5 py-1.5 text-xs font-bold text-white shadow-lg backdrop-blur ${connected ? "bg-emerald-500/90" : "bg-amber-500/90"}`}><span className="h-2 w-2 rounded-full bg-white animate-pulse-dot" />{connected ? t.live : t.demo}</span>
             {/* eslint-disable-next-line jsx-a11y/media-has-caption */}
-            <video ref={remoteVideoRef} className="remote" autoPlay playsInline style={{ display: connected ? "block" : "none" }} />
+            <video ref={remoteVideoRef} className="h-full max-h-[580px] w-full object-cover" autoPlay playsInline style={{ display: connected ? "block" : "none" }} />
             {!connected && (
-              <div className="avatar-box main">
+              <div className="w-[min(340px,80vw)] animate-floaty px-2 pb-14 pt-4">
                 <SignAvatar key={signNonce} phrase={avatarPhrase} gloss={avatarGloss} label={t.avatarSigns} />
               </div>
             )}
             {connected && (
-              <div className="avatar-box">
+              <div className="absolute bottom-20 end-4 z-10 w-44 rounded-3xl bg-slate-950/80 p-2 shadow-2xl ring-1 ring-white/15 backdrop-blur">
                 <SignAvatar key={signNonce} phrase={avatarPhrase} gloss={avatarGloss} label={t.avatarSigns} />
               </div>
             )}
             {/* eslint-disable-next-line jsx-a11y/media-has-caption */}
-            <video ref={localVideoRef} className="local-video" autoPlay playsInline muted />
-            <div className="caption-bar">{caption || t.captionIdle}</div>
+            <video ref={localVideoRef} className="absolute start-4 top-4 z-10 w-36 rounded-2xl bg-black shadow-xl ring-2 ring-white/20" autoPlay playsInline muted />
+            <div className="absolute inset-x-0 bottom-0 z-10 bg-gradient-to-t from-black/90 via-black/70 to-transparent px-5 pb-4 pt-10 text-center text-lg font-semibold text-white">{caption || t.captionIdle}</div>
           </div>
 
-          {error && <p className="error">{error}</p>}
-          {status && !error && <p className="status">{status}</p>}
+          {error && <p className="mt-3 rounded-2xl bg-red-500/15 px-4 py-3 text-sm font-medium text-red-200 ring-1 ring-red-400/30">{error}</p>}
+          {status && !error && <p className="mt-3 rounded-2xl bg-sky-500/15 px-4 py-3 text-sm font-medium text-sky-200 ring-1 ring-sky-400/30">{status}</p>}
 
-          <div className="controls">
+          <div className="mt-4 flex flex-wrap items-center gap-2.5">
             {!myCode && (
               <>
-                <button onClick={createRoom}>{t.createRoom}</button>
+                <button className="rounded-xl bg-gradient-to-b from-sky-500 to-blue-600 px-4 py-2.5 text-sm font-semibold text-white shadow-lg shadow-sky-600/25 transition hover:brightness-110 active:scale-95" onClick={createRoom}>{t.createRoom}</button>
                 <input
+                  className="rounded-xl border border-white/15 bg-slate-900/80 px-3.5 py-2.5 text-[15px] text-slate-100 placeholder:text-slate-500 outline-none transition focus:border-sky-400 focus:ring-2 focus:ring-sky-500/40 w-40 uppercase tracking-[0.2em] text-center font-bold"
                   value={joinCode}
                   onChange={(e) => setJoinCode(e.target.value.toUpperCase())}
                   placeholder={t.roomCode}
                   maxLength={6}
                   dir="ltr"
                 />
-                <button className="secondary" onClick={joinRoom}>{t.join}</button>
+                <button className="rounded-xl bg-white/10 px-4 py-2.5 text-sm font-semibold text-slate-100 ring-1 ring-white/15 backdrop-blur transition hover:bg-white/20 active:scale-95" onClick={joinRoom}>{t.join}</button>
               </>
             )}
             {myCode && (
               <>
-                <span>
-                  {t.yourCode}: <strong dir="ltr">{myCode}</strong>
+                <span className="rounded-xl bg-white/[0.07] px-3.5 py-2.5 text-sm ring-1 ring-white/12">
+                  {t.yourCode}: <strong dir="ltr" className="tracking-[0.25em] text-sky-300">{myCode}</strong>
                 </span>
                 <button
-                  className="secondary"
+                  className="rounded-xl bg-white/10 px-4 py-2.5 text-sm font-semibold text-slate-100 ring-1 ring-white/15 backdrop-blur transition hover:bg-white/20 active:scale-95"
                   onClick={() => {
                     navigator.clipboard?.writeText(myCode);
                     setCopied(true);
@@ -456,22 +460,22 @@ export default function Home() {
                 >
                   {copied ? t.copied : t.copy}
                 </button>
-                <button className="danger" onClick={endCall}>{t.endCall}</button>
+                <button className="rounded-xl bg-gradient-to-b from-red-500 to-red-700 px-4 py-2.5 text-sm font-semibold text-white shadow-lg shadow-red-600/25 transition hover:brightness-110 active:scale-95" onClick={endCall}>{t.endCall}</button>
               </>
             )}
-            <button className="secondary" onClick={() => toggleTrack("video")}>
+            <button className="rounded-xl bg-white/10 px-4 py-2.5 text-sm font-semibold text-slate-100 ring-1 ring-white/15 backdrop-blur transition hover:bg-white/20 active:scale-95" onClick={() => toggleTrack("video")}>
               {t.camera}: {camOn ? "✓" : "✕"}
             </button>
-            <button className="secondary" onClick={() => toggleTrack("audio")}>
+            <button className="rounded-xl bg-white/10 px-4 py-2.5 text-sm font-semibold text-slate-100 ring-1 ring-white/15 backdrop-blur transition hover:bg-white/20 active:scale-95" onClick={() => toggleTrack("audio")}>
               {t.mic}: {micOn ? "✓" : "✕"}
             </button>
           </div>
 
-          <div className="panel" style={{ marginTop: 14 }}>
-            <h2>{t.signPhrases}</h2>
-            <div className="phrases">
+          <div className="mt-4 rounded-3xl bg-white/[0.04] p-4 shadow-xl ring-1 ring-white/10 backdrop-blur">
+            <h2 className="mb-3 text-base font-bold text-slate-100">🤲 {t.signPhrases}</h2>
+            <div className="flex flex-wrap gap-2">
               {PHRASES.map((p) => (
-                <button key={p.id} onClick={() => sendSign(p)}>
+                <button key={p.id} onClick={() => sendSign(p)} className="rounded-full bg-white/[0.07] px-3.5 py-1.5 text-[13px] font-medium text-slate-100 ring-1 ring-white/12 transition hover:bg-sky-500/25 hover:ring-sky-400/50 active:scale-95">
                   {lang === "ar" ? p.ar : p.en}
                 </button>
               ))}
@@ -479,28 +483,28 @@ export default function Home() {
           </div>
         </section>
 
-        <aside className="panel">
-          <h2>{t.chat}</h2>
-          <div className="chat">
+        <aside className="flex flex-col gap-3 rounded-3xl bg-white/[0.04] p-4 shadow-xl ring-1 ring-white/10 backdrop-blur">
+          <h2 className="text-base font-bold text-slate-100">💬 {t.chat}</h2>
+          <div className="chat-scroll flex min-h-[240px] max-h-[440px] flex-1 flex-col gap-2.5 overflow-y-auto pe-1">
             {messages.map((m) => (
-              <div key={m.id} className={m.from === "me" ? "msg me" : "msg"}>
+              <div key={m.id} className={`max-w-[85%] rounded-2xl px-3.5 py-2.5 text-[15px] leading-relaxed shadow ${m.from === "me" ? "self-end rounded-ee-md bg-gradient-to-b from-sky-500 to-blue-600 text-white" : "self-start rounded-es-md bg-white/10 text-slate-100 ring-1 ring-white/10"}`}>
                 {m.text}
-                {m.gloss && m.gloss.length > 0 && <small dir="ltr">{m.gloss.join(" · ")}</small>}
+                {m.gloss && m.gloss.length > 0 && <small dir="ltr" className="mt-1 block text-[11px] opacity-75">{m.gloss.join(" · ")}</small>}
               </div>
             ))}
           </div>
           <form
-            className="row"
+            className="flex gap-2"
             onSubmit={(e) => {
               e.preventDefault();
               sendText(input);
               setInput("");
             }}
           >
-            <input value={input} onChange={(e) => setInput(e.target.value)} placeholder={t.typeHere} />
-            <button type="submit">{t.send}</button>
+            <input className="rounded-xl border border-white/15 bg-slate-900/80 px-3.5 py-2.5 text-[15px] text-slate-100 placeholder:text-slate-500 outline-none transition focus:border-sky-400 focus:ring-2 focus:ring-sky-500/40 flex-1" value={input} onChange={(e) => setInput(e.target.value)} placeholder={t.typeHere} />
+            <button type="submit" className="rounded-xl bg-gradient-to-b from-sky-500 to-blue-600 px-4 py-2.5 text-sm font-semibold text-white shadow-lg shadow-sky-600/25 transition hover:brightness-110 active:scale-95">{t.send}</button>
           </form>
-          <button className="secondary" onClick={startListening} disabled={listening}>
+          <button className="rounded-xl bg-white/10 px-4 py-2.5 text-sm font-semibold text-slate-100 ring-1 ring-white/15 backdrop-blur transition hover:bg-white/20 active:scale-95 disabled:cursor-not-allowed disabled:opacity-45" onClick={startListening} disabled={listening}>
             {listening ? t.listening : t.speak}
           </button>
         </aside>
