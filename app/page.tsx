@@ -90,6 +90,8 @@ export default function Home() {
   const [copied, setCopied] = useState(false);
   const [avatarPhrase, setAvatarPhrase] = useState<Phrase | null>(null);
   const [avatarGloss, setAvatarGloss] = useState<string[]>([]);
+  const [signNonce, setSignNonce] = useState(0);
+  const [status, setStatus] = useState("");
 
   const localVideoRef = useRef<HTMLVideoElement>(null);
   const remoteVideoRef = useRef<HTMLVideoElement>(null);
@@ -126,8 +128,9 @@ export default function Home() {
 
   const showSigning = useCallback((phraseId: string | null, gloss: string[], captionText: string) => {
     setAvatarPhrase(PHRASES.find((p) => p.id === phraseId) ?? null);
-    setAvatarGloss(gloss);
+    setAvatarGloss([...gloss]);
     setCaption(captionText);
+    setSignNonce((n) => n + 1);
   }, []);
 
   /** Text (typed or spoken) -> avatar signing + caption + send to peer. */
@@ -202,7 +205,17 @@ export default function Home() {
       const stream = await getStream();
       try {
         const { default: Peer } = await import("peerjs");
-        const peer = new Peer(`signbridge-${code}`);
+        const peer = new Peer(`signbridge-${code}`, {
+          debug: 1,
+          config: {
+            iceServers: [
+              { urls: "stun:stun.l.google.com:19302" },
+              { urls: "stun:global.stun.twilio.com:3478" },
+              { urls: "turn:openrelay.metered.ca:80", username: "openrelayproject", credential: "openrelayproject" },
+              { urls: "turn:openrelay.metered.ca:443", username: "openrelayproject", credential: "openrelayproject" },
+            ],
+          },
+        });
         peerRef.current = peer;
 
         peer.on("error", () => setError(t.errPeer));
@@ -213,6 +226,17 @@ export default function Home() {
           conn.on("open", () => {
             setConnected(true);
             setCaption(t.peerJoined);
+            setStatus(t.peerJoined);
+            if (stream && conn.peer) {
+              const call = peer.call(conn.peer, stream);
+              // eslint-disable-next-line @typescript-eslint/no-explicit-any
+              call?.on("stream", (remote: any) => {
+                if (remoteVideoRef.current) {
+                  remoteVideoRef.current.srcObject = remote;
+                  remoteVideoRef.current.play().catch(() => {});
+                }
+              });
+            }
           });
           conn.on("close", () => setConnected(false));
         });
@@ -221,7 +245,10 @@ export default function Home() {
           call.answer(stream ?? undefined);
           // eslint-disable-next-line @typescript-eslint/no-explicit-any
           call.on("stream", (remote: any) => {
-            if (remoteVideoRef.current) remoteVideoRef.current.srcObject = remote;
+            if (remoteVideoRef.current) {
+              remoteVideoRef.current.srcObject = remote;
+              remoteVideoRef.current.play().catch(() => {});
+            }
             setConnected(true);
           });
         });
@@ -241,11 +268,16 @@ export default function Home() {
               const call = peer.call(`signbridge-${joinTarget}`, stream);
               // eslint-disable-next-line @typescript-eslint/no-explicit-any
               call?.on("stream", (remote: any) => {
-                if (remoteVideoRef.current) remoteVideoRef.current.srcObject = remote;
+                if (remoteVideoRef.current) {
+                  remoteVideoRef.current.srcObject = remote;
+                  remoteVideoRef.current.play().catch(() => {});
+                }
+                setConnected(true);
               });
             }
           } else {
             setCaption(t.waiting);
+            setStatus(t.waiting);
           }
         });
       } catch {
@@ -325,12 +357,12 @@ export default function Home() {
             <video ref={remoteVideoRef} className="remote" autoPlay playsInline style={{ display: connected ? "block" : "none" }} />
             {!connected && (
               <div className="avatar-box main">
-                <SignAvatar phrase={avatarPhrase} gloss={avatarGloss} label={t.avatarSigns} />
+                <SignAvatar key={signNonce} phrase={avatarPhrase} gloss={avatarGloss} label={t.avatarSigns} />
               </div>
             )}
             {connected && (
               <div className="avatar-box">
-                <SignAvatar phrase={avatarPhrase} gloss={avatarGloss} label={t.avatarSigns} />
+                <SignAvatar key={signNonce} phrase={avatarPhrase} gloss={avatarGloss} label={t.avatarSigns} />
               </div>
             )}
             {/* eslint-disable-next-line jsx-a11y/media-has-caption */}
@@ -339,6 +371,7 @@ export default function Home() {
           </div>
 
           {error && <p className="error">{error}</p>}
+          {status && !error && <p className="status">{status}</p>}
 
           <div className="controls">
             {!myCode && (
