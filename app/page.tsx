@@ -139,11 +139,12 @@ export default function Home() {
   }, []);
 
   const sendWire = useCallback((msg: WireMsg) => {
-    if (mqttRef.current && roomRef.current) {
-      mqttRef.current.publish(
-        `signbridge/${roomRef.current}/msg`,
-        JSON.stringify({ from: clientIdRef.current, ...msg })
-      );
+    if (roomRef.current) {
+      fetch("/api/room", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ room: roomRef.current, data: { kind: "msg", from: clientIdRef.current, ...msg } }),
+      }).catch(() => {});
     }
   }, []);
 
@@ -222,14 +223,12 @@ export default function Home() {
       setStatus(isHost ? t.waiting : t.peerJoined);
       if (isHost) setCaption(t.waiting);
       try {
-        const mqtt = (await import("mqtt")).default;
-        const client = mqtt.connect("wss://broker.emqx.io:8084/mqtt", {
-          clientId: `signbridge-${clientIdRef.current}`,
-          clean: true,
-          connectTimeout: 10000,
-        });
-        mqttRef.current = client;
-        const base = `signbridge/${code}`;
+        const publish = (kind: string, extra: Record<string, unknown> = {}) =>
+          fetch("/api/room", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ room: code, data: { kind, from: clientIdRef.current, ...extra } }),
+          }).catch(() => {});
 
         const makePC = () => {
           if (pcRef.current) return pcRef.current;
@@ -251,9 +250,7 @@ export default function Home() {
             setConnected(true);
           };
           pc.onicecandidate = (e) => {
-            if (e.candidate) {
-              client.publish(`${base}/ice`, JSON.stringify({ from: clientIdRef.current, candidate: e.candidate }));
-            }
+            if (e.candidate) publish("ice", { candidate: e.candidate });
           };
           pc.onconnectionstatechange = () => {
             if (pc.connectionState === "connected") setConnected(true);
@@ -262,46 +259,60 @@ export default function Home() {
           return pc;
         };
 
-        client.on("connect", () => {
-          client.subscribe(`${base}/#`);
-          client.publish(`${base}/presence`, JSON.stringify({ from: clientIdRef.current, role: isHost ? "host" : "guest" }));
-          if (!isHost) {
-            client.publish(`${base}/hello`, JSON.stringify({ from: clientIdRef.current }));
+        let since = Date.now() - 1000;
+        let stopped = false;
+        const poll = async () => {
+          while (!stopped) {
+            try {
+              const res = await fetch(`/api/room?room=${code}&since=${since}`);
+              const json = await res.json();
+              for (const entry of json.messages ?? []) {
+                since = Math.max(since, entry.ts);
+                const data = entry.data;
+                if (!data || data.from === clientIdRef.current) continue;
+                const kind = data.kind;
+                if (kind === "presence" || kind === "hello") {
+                  setConnected(true);
+                  setCaption(t.peerJoined);
+                  setStatus(t.peerJoined);
+                  if (isHost && kind === "hello" && !pcRef.current) {
+                    const pc = makePC();
+                    const offer = await pc.createOffer();
+                    await pc.setLocalDescription(offer);
+                    publish("offer", { sdp: pc.localDescription });
+                  }
+                } else if (kind === "offer" && !isHost) {
+                  const pc = makePC();
+                  if (!pc.currentRemoteDescription) {
+                    await pc.setRemoteDescription(data.sdp);
+                    const answer = await pc.createAnswer();
+                    await pc.setLocalDescription(answer);
+                    publish("answer", { sdp: pc.localDescription });
+                  }
+                } else if (kind === "answer" && isHost) {
+                  const pc = makePC();
+                  if (!pc.currentRemoteDescription) await pc.setRemoteDescription(data.sdp);
+                } else if (kind === "ice") {
+                  const pc = makePC();
+                  try { await pc.addIceCandidate(data.candidate); } catch { /* ignore */ }
+                } else if (kind === "msg") {
+                  handleWireRef.current(data as WireMsg);
+                }
+              }
+            } catch { /* retry */ }
+            await new Promise((r) => setTimeout(r, 900));
           }
-        });
-        client.on("error", () => setError(t.errPeer));
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        client.on("message", async (topic: string, payload: any) => {
-          let data: any;
-          try { data = JSON.parse(payload.toString()); } catch { return; }
-          if (!data || data.from === clientIdRef.current) return;
-          const kind = topic.split("/").pop();
-          if (kind === "presence" || kind === "hello") {
-            setConnected(true);
-            setCaption(t.peerJoined);
-            setStatus(t.peerJoined);
-            if (isHost && kind === "hello") {
-              const pc = makePC();
-              const offer = await pc.createOffer();
-              await pc.setLocalDescription(offer);
-              client.publish(`${base}/offer`, JSON.stringify({ from: clientIdRef.current, sdp: pc.localDescription }));
-            }
-          } else if (kind === "offer" && !isHost) {
-            const pc = makePC();
-            await pc.setRemoteDescription(data.sdp);
-            const answer = await pc.createAnswer();
-            await pc.setLocalDescription(answer);
-            client.publish(`${base}/answer`, JSON.stringify({ from: clientIdRef.current, sdp: pc.localDescription }));
-          } else if (kind === "answer" && isHost) {
-            const pc = makePC();
-            if (!pc.currentRemoteDescription) await pc.setRemoteDescription(data.sdp);
-          } else if (kind === "ice") {
-            const pc = makePC();
-            try { await pc.addIceCandidate(data.candidate); } catch { /* ignore */ }
-          } else if (kind === "msg") {
-            handleWireRef.current(data as WireMsg);
-          }
-        });
+        };
+        mqttRef.current = { close: () => { stopped = true; } };
+        poll();
+        publish("presence", { role: isHost ? "host" : "guest" });
+        if (!isHost) publish("hello");
+        // Re-announce so a host who joined later still sees us.
+        const announce = setInterval(() => {
+          if (stopped) { clearInterval(announce); return; }
+          publish("presence", { role: isHost ? "host" : "guest" });
+          if (!isHost && !pcRef.current) publish("hello");
+        }, 4000);
       } catch {
         setError(t.errPeer);
       }
@@ -320,7 +331,7 @@ export default function Home() {
   };
 
   const endCall = () => {
-    mqttRef.current?.end(true);
+    mqttRef.current?.close?.();
     pcRef.current?.close();
     mqttRef.current = null;
     pcRef.current = null;
